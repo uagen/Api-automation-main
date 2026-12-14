@@ -99,6 +99,17 @@ def validate_points(
         headers = request.get("headers") if isinstance(request.get("headers"), dict) else {}
         body = request.get("body")
 
+        expected = point.get("expected") if isinstance(point.get("expected"), dict) else {}
+        expected_statuses = _normalize_statuses(expected.get("status"))
+        is_negative = (
+            point.get("type") in {"negative", "boundary"}
+            and bool(expected_statuses)
+            and all(
+                isinstance(status, int) and 400 <= status < 500
+                for status in expected_statuses
+            )
+        )
+
         expected_path_params = re.findall(r"\{([^{}]+)\}", operation["path"])
         missing_path = [name for name in expected_path_params if name not in path_params]
         if missing_path:
@@ -114,7 +125,12 @@ def validate_points(
             if not param.get("required"):
                 continue
             if location == "query" and name not in query:
-                errors.append(f"{label}: 缺少必填 query 参数 {name}")
+                if is_negative:
+                    warnings.append(
+                        f"{label}: 负向用例故意缺少必填 query 参数 {name}"
+                    )
+                else:
+                    errors.append(f"{label}: 缺少必填 query 参数 {name}")
             elif location == "header" and str(name).lower() not in header_names:
                 warnings.append(f"{label}: 缺少必填 header {name}（可能由鉴权 fixture 提供）")
 
@@ -150,15 +166,27 @@ def validate_points(
                             if name not in body
                         ]
                         if missing_required:
-                            errors.append(f"{label}: 缺少必填 body 字段 {missing_required}")
+                            if is_negative:
+                                warnings.append(
+                                    f"{label}: 负向用例故意缺少必填 body 字段 {missing_required}"
+                                )
+                            else:
+                                errors.append(
+                                    f"{label}: 缺少必填 body 字段 {missing_required}"
+                                )
                         for name in body:
                             if name in properties:
                                 continue
                             if schema.get("additionalProperties") is False:
-                                errors.append(
-                                    f"{label}: body 字段 {name} 未在 spec 中定义，"
-                                    "且 additionalProperties=false"
-                                )
+                                if is_negative:
+                                    warnings.append(
+                                        f"{label}: 负向用例包含未定义 body 字段 {name}"
+                                    )
+                                else:
+                                    errors.append(
+                                        f"{label}: body 字段 {name} 未在 spec 中定义，"
+                                        "且 additionalProperties=false"
+                                    )
                             else:
                                 warnings.append(
                                     f"{label}: body 字段 {name} 未在 spec properties 中声明"
@@ -168,7 +196,7 @@ def validate_points(
 
         expected = point.get("expected") if isinstance(point.get("expected"), dict) else {}
         documented_statuses = {str(key) for key in (operation.get("responses") or {}).keys()}
-        for status in _normalize_statuses(expected.get("status")):
+        for status in expected_statuses:
             if status is None:
                 continue
             if str(status) not in documented_statuses and "default" not in documented_statuses:

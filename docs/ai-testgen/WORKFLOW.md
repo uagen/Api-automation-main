@@ -151,6 +151,7 @@ CLI 会：
 - 校验 method/path 是否与 spec 一致；
 - 校验 path 参数、必填 query/header、body 必填与未知字段；
 - 校验预期状态码是否在 spec 中声明；
+- 负向用例（`negative`/`boundary` 且预期 4xx）允许故意缺少必填字段或传未声明字段，作为 warning；
 - 校验写操作是否 `destructive: true`；
 - 写入 `02-test-points.validation.md`。
 

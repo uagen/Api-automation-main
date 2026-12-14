@@ -22,6 +22,8 @@ python -m ai_testgen status --json
 
 1. **只能使用 `01-operations.json` 中的 `operation_id`**，禁止编造接口、路径、方法。
 2. 请求字段只能来自该 operation 的 parameters / request_body schema；禁止编造字段名。
+   - 负向用例（`type` 为 `negative`/`boundary` 且 `expected.status` 为 4xx）可以故意缺少必填字段、使用非法枚举或越界值。
+   - 正向、状态流转等其他用例必须提供完整合法字段。
 3. `expected.status` 必须是该 operation 在 spec 中声明的状态码。
 4. 非 `GET/HEAD/OPTIONS` 接口的测试点必须 `destructive: true`。
 5. 预期不明确、需要业务确认的，设置 `needs_human_review: true`，不要编造断言。
