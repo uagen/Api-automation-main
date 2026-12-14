@@ -1,0 +1,38 @@
+# API 测试环境配置
+# 环境选择：API_ENV > TEST_ENV > dev
+# 敏感信息不要写在这里，放在 .env 或 CI Secret 中
+
+environment: dev
+
+api:
+  # 被测服务地址，例如 https://api-dev.example.com
+  base_url: ""
+
+  # OpenAPI 文档地址；优先于本地文件
+  openapi_url: ""
+
+  # 本地 OpenAPI 文件（相对项目根目录）
+  openapi_path: "config/openapi/api.yaml"
+
+  timeout: 10
+  verify_tls: true
+
+  # 冒烟健康检查路径
+  health_path: "health"
+
+  # 登录接口：未配置 API_TOKEN 时使用
+  login_path: "auth/login"
+  login_method: "POST"
+  login_username_field: "username"
+  login_password_field: "password"
+  token_json_path: "access_token"
+
+  # 契约测试单接口生成用例数
+  contract_max_examples: 50
+
+  # 危险开关，默认关闭
+  allow_write_operations: false
+  enable_stateful: false
+
+  # 业务用例模板路径，留空则跳过
+  example_path: ""
