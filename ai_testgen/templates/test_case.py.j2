@@ -1,0 +1,30 @@
+"""{{ module_doc }}"""
+
+from __future__ import annotations
+
+import pytest
+
+from api.utils.reporting import attach_response
+
+
+{% for test in tests %}
+{% for deco in test.decorators %}
+{{ deco }}
+{% endfor %}
+def {{ test.func_name }}(api_client):
+    """{{ test.docstring }}"""
+{{ test.request_block }}
+    attach_response(response, {{ test.requirement_repr }})
+    expected_statuses = {{ test.status_list }}
+    assert response.status_code in expected_statuses, (
+        f"期望状态码 {expected_statuses}，实际 {response.status_code}: "
+        f"{response.text[:500]}"
+    )
+{% if test.comment_lines %}
+    # TODO: 根据 PRD 预期补充业务断言
+{% for line in test.comment_lines %}
+    # TODO: {{ line }}
+{% endfor %}
+{% endif %}
+
+{% endfor %}

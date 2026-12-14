@@ -23,6 +23,7 @@
 - [10. 安全约定](#10-安全约定)
 - [11. 常见问题](#11-常见问题)
 - [12. 常用命令速查](#12-常用命令速查)
+- [13. AI 辅助生成（跨 agent）](#13-ai-辅助生成跨-agent)
 
 ---
 
@@ -39,6 +40,7 @@
 | 报告 | pytest-html + Allure，请求/响应可挂附件 |
 | 安全默认 | 契约默认只测 GET；写操作和 stateful 必须显式开启 |
 | 可跳过 | 未配置 API 或 OpenAPI 时自动 skip，不会误请求未知环境 |
+| AI 辅助生成 | 跨 agent 流水线：Swagger + PRD → 测试点 → pytest 草稿，每阶段人工审批 |
 
 ---
 
@@ -56,6 +58,10 @@
 | pytest-html | 4.2.0 | HTML 报告 |
 | openapi-spec-validator | 0.9.0 | OpenAPI 合法性校验 |
 | datamodel-code-generator | 0.111.0 | OpenAPI → Pydantic 模型 |
+| Jinja2 | 3.1.6 | AI 生成用例模板渲染 |
+| jsonschema | 4.26.0 | 测试点 Schema 校验 |
+| python-docx | 1.2.0 | 读取 .docx 需求文档 |
+| pypdf | 7.3.1 | 读取 .pdf 需求文档 |
 
 完整依赖见 [`requirements.txt`](requirements.txt)。
 
@@ -82,6 +88,20 @@ Api-automation-main/
 │   ├── environments/
 │   │   └── dev.yaml              # 环境配置
 │   └── openapi/                  # OpenAPI 文件目录
+├── ai_testgen/                   # 跨 agent 测试生成 CLI（状态机 + 校验 + 渲染）
+│   ├── cli.py
+│   ├── state.py
+│   ├── spec_index.py
+│   ├── test_points.py
+│   ├── render.py
+│   ├── validators.py
+│   ├── schemas/test_points.schema.json
+│   └── templates/test_case.py.j2
+├── docs/ai-testgen/WORKFLOW.md   # 跨 agent 工作流规范
+├── prompts/                      # 给 agent 的分阶段提示词
+│   ├── 01-spec-review.md
+│   ├── 02-test-points.md
+│   └── 03-case-review.md
 ├── scripts/
 │   ├── validate_spec.py          # 校验 OpenAPI
 │   └── generate_models.py        # 生成 Pydantic 模型
@@ -90,7 +110,11 @@ Api-automation-main/
 │       ├── test_health.py        # 健康检查冒烟
 │       ├── test_contract.py      # 契约测试（默认只读）
 │       ├── test_business_example.py  # 业务用例模板
-│       └── test_stateful.py      # 状态流转（默认关闭）
+│       ├── test_stateful.py      # 状态流转（默认关闭）
+│       └── generated/            # 人工审核通过后发布的 AI 生成用例
+├── work/api-testgen/             # 过程产物（gitignore，含 state.json）
+├── AGENTS.md                     # 跨 agent 统一入口与硬规则
+├── CLAUDE.md                     # Claude Code 入口（指向 AGENTS.md）
 ├── conftest.py                   # fixture 注册与标记
 ├── pytest.ini                    # pytest 配置
 ├── requirements.txt              # 依赖锁定
@@ -629,6 +653,129 @@ allure serve reports\allure_results
 
 ---
 
+## 13. AI 辅助生成（跨 agent）
+
+本框架内置一条**与具体 agent 无关**的测试生成流水线：
+
+```text
+Swagger/OpenAPI + PRD
+        │
+        ▼  python -m ai_testgen init / spec
+  接口目录（01-operations.json）
+        │  ← 人工 approve
+        ▼  agent 按 prompts/02-test-points.md 生成
+  测试点（02-test-points.yaml）
+        │  ← 人工 approve
+        ▼  python -m ai_testgen render
+  pytest 草稿（03-generated/）
+        │  ← 人工/agent 评审补充断言 + validate + approve
+        ▼  python -m ai_testgen publish
+  test_cases/api/generated/
+```
+
+### 13.1 跨 agent 入口
+
+| 工具 | 入口 |
+| --- | --- |
+| Claude Code | `CLAUDE.md` → `AGENTS.md` |
+| Codex | 根目录 `AGENTS.md` |
+| DeepSeek Harness | 根目录 `AGENTS.md`（确认其读取链） |
+| Antigravity 2.0 | 根目录 `AGENTS.md` |
+| 其他 | 显式要求读取 `AGENTS.md` 和 `docs/ai-testgen/WORKFLOW.md` |
+
+详细规范见 [`docs/ai-testgen/WORKFLOW.md`](docs/ai-testgen/WORKFLOW.md)。
+
+### 13.2 命令流程
+
+所有命令在项目根目录执行（`python` 指 `.venv` 中的 Python）：
+
+```powershell
+# 1. 初始化：导入 Swagger 和 PRD
+python -m ai_testgen init `
+  --swagger https://api-dev.example.com/openapi.json `
+  --prd docs\PRD-订单.md `
+  --run-id order-20261214
+
+# 2. 解析 OpenAPI，产出接口目录
+python -m ai_testgen spec --run-id order-20261214
+
+# 3. 人工审核 01-operations-summary.md 后批准
+python -m ai_testgen approve --stage spec --run-id order-20261214 --note "接口清单确认"
+
+# 4. 让 agent 阅读 prompts/02-test-points.md 生成 02-test-points.yaml，然后校验
+python -m ai_testgen points --run-id order-20261214
+
+# 5. 人工审核 02-test-points.yaml 后批准
+python -m ai_testgen approve --stage points --run-id order-20261214 --note "测试点确认"
+
+# 6. 渲染 pytest 草稿
+python -m ai_testgen render --run-id order-20261214
+
+# 7. 评审/补充断言后校验
+python -m ai_testgen validate --run-id order-20261214
+
+# 8. 人工批准并发布
+python -m ai_testgen approve --stage cases --run-id order-20261214 --note "用例确认"
+python -m ai_testgen publish --run-id order-20261214
+```
+
+查看状态：
+
+```powershell
+python -m ai_testgen status --run-id order-20261214
+python -m ai_testgen status --run-id order-20261214 --json
+```
+
+退回修改：
+
+```powershell
+python -m ai_testgen reject --stage points --run-id order-20261214 --note "映射错误"
+```
+
+### 13.3 审批门禁
+
+审批状态保存在 `work/api-testgen/<run-id>/state.json`，只能通过 CLI 修改：
+
+- 未 `approve spec` → `points` 直接报错；
+- 未 `approve points` → `render` 直接报错；
+- 未 `validate` 通过 → `approve --stage cases` 直接报错；
+- 三个审批未齐全或校验失败 → `publish` 直接报错。
+
+即使 agent 想一次性跑完，也会被代码门禁拦住。
+
+### 13.4 阶段产物
+
+| 阶段 | 产物 | 位置 |
+| --- | --- | --- |
+| `init` | `state.json`、`00-prd.md` | `work/api-testgen/<run-id>/` |
+| `spec` | `01-operations.json`、`01-operations-summary.md` | 同上 |
+| `points` | `02-test-points.yaml`、`02-test-points.validation.md` | 同上 |
+| `cases` | `03-generated/*.py`、`traceability.md`、`04-validation.md` | 同上 |
+| `publish` | 生成用例与追溯矩阵 | `test_cases/api/generated/` |
+
+### 13.5 生成用例的执行开关
+
+生成的用例带 `@pytest.mark.generated`，默认跳过。评审通过后：
+
+```powershell
+$env:RUN_GENERATED_TESTS = "true"
+.\.venv\Scripts\python.exe -m pytest test_cases\api\generated -v
+```
+
+### 13.6 给 agent 的通用提示
+
+```text
+请先阅读项目根目录的 AGENTS.md 和 docs/ai-testgen/WORKFLOW.md。
+执行 python -m ai_testgen status --json 查看当前阶段。
+只执行当前允许的阶段；完成后停止并报告：
+1. 修改/新增了哪些文件；
+2. 校验命令和结果；
+3. 需要我重点审核的 3-5 个点。
+不要执行 approve，不要跳到下一阶段。
+```
+
+---
+
 ## 验证记录
 
 - 依赖安装与 `pip check`：通过。
@@ -638,3 +785,4 @@ allure serve reports\allure_results
 - OpenAPI 校验脚本：通过。
 - Pydantic 模型生成脚本：通过。
 - 写操作契约与 stateful：已验证可启用、可收集，默认关闭。
+- 跨 agent AI 流水线自检：`init → spec → approve → points → approve → render → validate → approve → publish` 全流程通过；门禁拦截（未审批执行下游命令、未知 operationId、写操作未标 destructive、未 validate 先 approve）均按预期失败；发布后的生成用例在 mock 服务上 `2 passed, 1 skipped`（skip 为 `needs_human_review` 用例）。

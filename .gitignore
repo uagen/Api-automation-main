@@ -22,6 +22,9 @@ reports/*
 allure-results/
 allure-report/
 
+# AI 生成流水线过程资料（人工审核产物在 test_cases/api/generated/）
+work/
+
 # IDE
 .idea/
 .vscode/
