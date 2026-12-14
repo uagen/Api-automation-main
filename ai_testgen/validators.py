@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ai_testgen.state import ROOT
+from ai_testgen.state import PATHS, ROOT
 
 SECRET_PATTERNS = [
     (
@@ -110,7 +110,7 @@ def validate_generated(
     points_doc: dict,
     catalog: dict,
 ) -> dict:
-    generated_dir = run_dir / "03-generated"
+    generated_dir = run_dir / PATHS["generated_dir"]
     checks: list[dict] = []
 
     def add(name: str, passed: bool, detail: str = "") -> None:
@@ -120,7 +120,9 @@ def validate_generated(
     add(
         "生成文件存在",
         bool(files),
-        f"found {len(files)} file(s)" if files else "03-generated 下没有 test_*.py",
+        f"found {len(files)} file(s)"
+        if files
+        else f"{PATHS['generated_dir'].as_posix()} 下没有 test_*.py",
     )
 
     if files:
@@ -163,7 +165,8 @@ def validate_generated(
 
     passed = all(check["passed"] for check in checks)
     result = {"passed": passed, "checks": checks}
-    report_path = run_dir / "04-validation.md"
+    report_path = run_dir / PATHS["validation"]
+    report_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "# 生成用例校验报告",
         "",

@@ -11,7 +11,7 @@ from urllib.parse import quote
 
 from jinja2 import Environment, FileSystemLoader
 
-from ai_testgen.state import TestgenError
+from ai_testgen.state import PATHS, TestgenError
 
 TEMPLATE_DIR = Path(__file__).with_name("templates")
 
@@ -164,7 +164,7 @@ def render_cases(points_doc: dict, catalog: dict, run_dir: Path) -> list[Path]:
             order.append(operation_id)
         grouped[operation_id].append((index, point))
 
-    output_dir = run_dir / "03-generated"
+    output_dir = run_dir / PATHS["generated_dir"]
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)

@@ -13,12 +13,12 @@
 python -m ai_testgen status --json
 ```
 
-读取运行目录 `work/api-testgen/<run-id>/` 下的：
+读取运行目录 `work/api-testgen/<project>/<run-id>/` 下的：
 
-- `02-test-points.yaml`：已批准的测试点（业务预期来源）
-- `03-generated/*.py`：待评审草稿
-- `03-generated/traceability.md`：追溯矩阵
-- `01-operations.json`：接口契约
+- `points/02-test-points.yaml`：已批准的测试点（业务预期来源）
+- `cases/03-generated/*.py`：待评审草稿
+- `cases/03-generated/traceability.md`：追溯矩阵
+- `spec/01-operations.json`：接口契约
 
 ## 评审要求
 
@@ -33,18 +33,18 @@ python -m ai_testgen status --json
 
 ## 可直接修改的文件
 
-- `work/api-testgen/<run-id>/03-generated/*.py`
+- `work/api-testgen/<project>/<run-id>/cases/03-generated/*.py`
 
 不要修改：
 
-- `02-test-points.yaml`（如需修改测试点，应退回 `points` 阶段重新审批）
+- `points/02-test-points.yaml`（如需修改测试点，应退回 `points` 阶段重新审批）
 - `state.json`
 - `test_cases/` 目录（发布由 `publish` 命令完成）
 
 ## 完成后必须执行
 
 ```powershell
-python -m ai_testgen validate --run-id <run-id>
+python -m ai_testgen validate --project <project> --run-id <run-id>
 ```
 
 - 如果有 FAIL：修复生成代码后重新执行，直到 PASS。

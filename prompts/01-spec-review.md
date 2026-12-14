@@ -4,10 +4,16 @@
 
 ## 输入
 
-读取 `work/api-testgen/<run-id>/` 下的：
+先执行：
 
-- `01-operations.json`
-- `01-operations-summary.md`
+```powershell
+python -m ai_testgen status --json
+```
+
+从返回的 `project` 和 `run_id` 找到运行目录 `work/api-testgen/<project>/<run-id>/`，读取：
+
+- `spec/01-operations.json`
+- `spec/01-operations-summary.md`
 
 ## 审核清单
 

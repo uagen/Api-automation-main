@@ -11,16 +11,16 @@
 python -m ai_testgen status --json
 ```
 
-从返回的 `run_id` 找到运行目录 `work/api-testgen/<run-id>/`，读取：
+从返回的 `project` 和 `run_id` 找到运行目录 `work/api-testgen/<project>/<run-id>/`，读取：
 
-- `00-prd.md`：需求文档
-- `01-operations.json`：已解析的接口目录（唯一可信的接口来源）
-- `01-operations-summary.md`：接口摘要
+- `inputs/00-prd.md`：需求文档
+- `spec/01-operations.json`：已解析的接口目录（唯一可信的接口来源）
+- `spec/01-operations-summary.md`：接口摘要
 - `ai_testgen/schemas/test_points.schema.json`：测试点结构约束
 
 ## 硬规则
 
-1. **只能使用 `01-operations.json` 中的 `operation_id`**，禁止编造接口、路径、方法。
+1. **只能使用 `spec/01-operations.json` 中的 `operation_id`**，禁止编造接口、路径、方法。
 2. 请求字段只能来自该 operation 的 parameters / request_body schema；禁止编造字段名。
    - 负向用例（`type` 为 `negative`/`boundary` 且 `expected.status` 为 4xx）可以故意缺少必填字段、使用非法枚举或越界值。
    - 正向、状态流转等其他用例必须提供完整合法字段。
@@ -29,7 +29,7 @@ python -m ai_testgen status --json
 5. 预期不明确、需要业务确认的，设置 `needs_human_review: true`，不要编造断言。
 6. `source` 写 PRD 章节或段落依据；PRD 没有需求编号时使用 `PRD-AUTO-001` 这类编号并说明来源。
 7. 不要把真实 token、密码、Cookie 写进 `request.headers` 或 `body`。
-8. 只写一个文件：`work/api-testgen/<run-id>/02-test-points.yaml`。不要修改其他文件、不要改 `state.json`。
+8. 只写一个文件：`work/api-testgen/<project>/<run-id>/points/02-test-points.yaml`。不要修改其他文件、不要改 `state.json`。
 
 ## 设计要点
 
@@ -47,7 +47,7 @@ python -m ai_testgen status --json
 
 ## 输出格式
 
-写入 `work/api-testgen/<run-id>/02-test-points.yaml`，示例：
+写入 `work/api-testgen/<project>/<run-id>/points/02-test-points.yaml`，示例：
 
 ```yaml
 run_id: "<run-id>"
@@ -82,10 +82,10 @@ test_points:
 ## 完成后必须执行
 
 ```powershell
-python -m ai_testgen points --run-id <run-id>
+python -m ai_testgen points --project <project> --run-id <run-id>
 ```
 
-- 如果报错：逐条修复 `02-test-points.yaml`，重新执行，直到错误为 0。
+- 如果报错：逐条修复 `points/02-test-points.yaml`，重新执行，直到错误为 0。
 - 如果只有警告：保留警告并在汇报中列出，等待人工决定。
 
 ## 停止条件
@@ -103,4 +103,4 @@ python -m ai_testgen points --run-id <run-id>
 2. 覆盖了哪些 `operation_id`，哪些 PRD 需求没有匹配接口；
 3. 校验结果（错误/警告数量）；
 4. 需要人工重点审核的 3–5 个点；
-5. 等待用户审核 `02-test-points.yaml` 并执行 `approve --stage points`。
+5. 等待用户审核 `points/02-test-points.yaml` 并执行 `approve --stage points`。

@@ -13,6 +13,8 @@ from ai_testgen.prd_loader import load_prd, resolve_input_path
 from ai_testgen.render import render_cases
 from ai_testgen.spec_index import build_catalog, load_spec, write_catalog_files
 from ai_testgen.state import (
+    PATHS,
+    PUBLISHED_ROOT,
     ROOT,
     TestgenError,
     approve,
@@ -23,11 +25,9 @@ from ai_testgen.state import (
     reject,
     require_approved,
     reset_downstream,
-    resolve_run_id,
     run_dir,
     save_state,
     set_waiting_review,
-    update_latest,
 )
 from ai_testgen.test_points import (
     load_points,
@@ -37,20 +37,31 @@ from ai_testgen.test_points import (
 from ai_testgen.validators import validate_generated
 
 PROMPTS_DIR = ROOT / "prompts"
-GENERATED_PUBLISH_DIR = ROOT / "test_cases" / "api" / "generated"
 
 
-def _add_run_id(parser: argparse.ArgumentParser) -> None:
+def _add_run_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--project",
+        default=None,
+        help="项目名；不传时使用 latest 或按 run-id 唯一查找",
+    )
     parser.add_argument(
         "--run-id",
         default=None,
-        help="run 编号；不传时使用最新的 run",
+        help="run 编号；不传时使用 latest",
     )
+
+
+def _run_flags(state: dict) -> str:
+    return f"--project {state['project']} --run-id {state['run_id']}"
 
 
 def _print_next(state: dict) -> None:
     print()
-    print(f"当前阶段: {state.get('current_stage')} / 状态: {state.get('status')}")
+    print(
+        f"项目: {state['project']} / run: {state['run_id']} / "
+        f"阶段: {state.get('current_stage')} / 状态: {state.get('status')}"
+    )
     print(f"下一步: {next_action(state)}")
 
 
@@ -63,36 +74,39 @@ def cmd_init(args: argparse.Namespace) -> int:
     run_id = args.run_id or datetime.now().strftime("%Y%m%d-%H%M%S")
     title = args.title or prd_path.stem
     state = create_run(
+        project=args.project,
         run_id=run_id,
         title=title,
         swagger_source=args.swagger,
         prd_source=str(prd_path),
     )
-    directory = run_dir(state["run_id"])
-    (directory / state["prd_markdown"]).write_text(prd_text, encoding="utf-8")
+    directory = run_dir(state["project"], state["run_id"])
+    prd_target = directory / PATHS["prd"]
+    prd_target.parent.mkdir(parents=True, exist_ok=True)
+    prd_target.write_text(prd_text, encoding="utf-8")
     append_history(
         state,
         "prd_loaded",
-        f"chars={len(prd_text)}; markdown={state['prd_markdown']}",
+        f"chars={len(prd_text)}; markdown={PATHS['prd'].as_posix()}",
     )
     save_state(state)
-    update_latest(state["run_id"])
 
-    print(f"[OK] 创建 run: {state['run_id']}")
-    print(f"[OK] 需求文档已转换: {directory / state['prd_markdown']} ({len(prd_text)} 字符)")
+    print(f"[OK] 创建项目 run: {state['project']} / {state['run_id']}")
+    print(f"[OK] 项目产物目录: {directory}")
+    print(f"[OK] 需求文档已转换: {prd_target} ({len(prd_text)} 字符)")
     print(f"[OK] Swagger 来源: {args.swagger}")
     _print_next(state)
     return 0
 
 
 def cmd_spec(args: argparse.Namespace) -> int:
-    state = load_state(args.run_id)
+    state = load_state(args.project, args.run_id)
     swagger_source = state.get("swagger_source")
     if not swagger_source:
         raise TestgenError("state.json 中没有 swagger_source")
     spec, canonical = load_spec(swagger_source)
     catalog = build_catalog(spec)
-    directory = run_dir(state["run_id"])
+    directory = run_dir(state["project"], state["run_id"])
     catalog_path, summary_path = write_catalog_files(catalog, directory, canonical)
 
     state["swagger_canonical"] = canonical
@@ -116,13 +130,14 @@ def cmd_spec(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    state = load_state(args.run_id)
+    state = load_state(args.project, args.run_id)
     if args.json:
         payload = dict(state)
         payload["next_action"] = next_action(state)
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
+    print(f"project: {state['project']}")
     print(f"run_id: {state['run_id']}")
     print(f"title: {state.get('title')}")
     print(f"current_stage: {state.get('current_stage')}")
@@ -136,62 +151,57 @@ def cmd_status(args: argparse.Namespace) -> int:
             print(f"  - {stage}: {info.get('at')} {note}".rstrip())
     else:
         print("approved: 无")
-    directory = run_dir(state["run_id"])
+    directory = run_dir(state["project"], state["run_id"])
+    print(f"artifact_dir: {directory}")
     print("artifacts:")
-    for artifact in [
-        state.get("prd_markdown"),
-        "01-operations.json",
-        "01-operations-summary.md",
-        "02-test-points.yaml",
-        "02-test-points.validation.md",
-        "03-generated",
-        "04-validation.md",
-        "manifest.md",
-    ]:
-        if artifact and (directory / artifact).exists():
-            print(f"  - {directory / artifact}")
+    for relative in [*PATHS.values(), Path("state.json"), Path("manifest.md")]:
+        path = directory / relative
+        if path.exists():
+            print(f"  - {path}")
     print(f"next: {next_action(state)}")
     return 0
 
 
 def cmd_approve(args: argparse.Namespace) -> int:
-    state = approve(args.run_id, args.stage, args.note)
+    state = approve(args.project, args.run_id, args.stage, args.note)
     print(f"[OK] 已批准阶段: {args.stage}")
     _print_next(state)
     return 0
 
 
 def cmd_reject(args: argparse.Namespace) -> int:
-    state = reject(args.run_id, args.stage, args.note)
+    state = reject(args.project, args.run_id, args.stage, args.note)
     print(f"[OK] 已退回阶段: {args.stage}，后续阶段的审批已清除")
     _print_next(state)
     return 0
 
 
 def cmd_points(args: argparse.Namespace) -> int:
-    state = load_state(args.run_id)
+    state = load_state(args.project, args.run_id)
     require_approved(state, "spec")
-    directory = run_dir(state["run_id"])
+    directory = run_dir(state["project"], state["run_id"])
+    flags = _run_flags(state)
 
     if args.file:
         points_path = resolve_input_path(args.file)
     else:
-        points_path = directory / "02-test-points.yaml"
+        points_path = directory / PATHS["points"]
 
     if not points_path.exists():
         print(
             f"[WAIT] 未找到测试点文件: {points_path}\n"
             f"请让 agent 阅读 {PROMPTS_DIR / '02-test-points.md'}，"
-            f"结合 {directory / '00-prd.md'} 和 {directory / '01-operations.json'} "
-            f"生成该文件，然后重新执行: python -m ai_testgen points --run-id {state['run_id']}"
+            f"结合 {directory / PATHS['prd']} 和 {directory / PATHS['catalog']} "
+            f"生成该文件，然后重新执行: python -m ai_testgen points {flags}"
         )
         return 1
 
-    catalog = json.loads((directory / "01-operations.json").read_text(encoding="utf-8"))
+    catalog = json.loads((directory / PATHS["catalog"]).read_text(encoding="utf-8"))
     points_doc = load_points(points_path)
     reset_downstream(state, "points")
     errors, warnings = validate_points(points_doc, catalog, run_id=state["run_id"])
-    report_path = directory / "02-test-points.validation.md"
+    report_path = directory / PATHS["points_report"]
+    report_path.parent.mkdir(parents=True, exist_ok=True)
     write_validation_report(report_path, points_doc, errors, warnings)
 
     count = len(points_doc.get("test_points", []))
@@ -220,11 +230,11 @@ def cmd_points(args: argparse.Namespace) -> int:
 
 
 def cmd_render(args: argparse.Namespace) -> int:
-    state = load_state(args.run_id)
+    state = load_state(args.project, args.run_id)
     require_approved(state, "points")
-    directory = run_dir(state["run_id"])
-    catalog = json.loads((directory / "01-operations.json").read_text(encoding="utf-8"))
-    points_doc = load_points(directory / "02-test-points.yaml")
+    directory = run_dir(state["project"], state["run_id"])
+    catalog = json.loads((directory / PATHS["catalog"]).read_text(encoding="utf-8"))
+    points_doc = load_points(directory / PATHS["points"])
 
     files = render_cases(points_doc, catalog, directory)
     reset_downstream(state, "cases")
@@ -235,7 +245,9 @@ def cmd_render(args: argparse.Namespace) -> int:
     print(f"[OK] 已生成 {len(files)} 个 pytest 草稿文件:")
     for path in files:
         print(f"  - {path}")
-    print(f"[OK] 追溯矩阵: {directory / '03-generated' / 'traceability.md'}")
+    print(
+        f"[OK] 追溯矩阵: {directory / PATHS['generated_dir'] / 'traceability.md'}"
+    )
     print(
         "[INFO] 请人工评审并补充断言，然后执行 validate；"
         "生成的用例默认带 generated 标记，不会自动执行。"
@@ -245,11 +257,11 @@ def cmd_render(args: argparse.Namespace) -> int:
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
-    state = load_state(args.run_id)
+    state = load_state(args.project, args.run_id)
     require_approved(state, "points")
-    directory = run_dir(state["run_id"])
-    catalog = json.loads((directory / "01-operations.json").read_text(encoding="utf-8"))
-    points_doc = load_points(directory / "02-test-points.yaml")
+    directory = run_dir(state["project"], state["run_id"])
+    catalog = json.loads((directory / PATHS["catalog"]).read_text(encoding="utf-8"))
+    points_doc = load_points(directory / PATHS["points"])
 
     result = validate_generated(directory, points_doc, catalog)
     state["validation_passed"] = result["passed"]
@@ -276,39 +288,48 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
-    state = load_state(args.run_id)
+    state = load_state(args.project, args.run_id)
     for stage in ("spec", "points", "cases"):
         require_approved(state, stage)
     if not state.get("validation_passed"):
-        raise TestgenError("validation_passed=false，请先运行 python -m ai_testgen validate")
+        raise TestgenError(
+            "validation_passed=false，请先运行 "
+            f"python -m ai_testgen validate {_run_flags(state)}"
+        )
 
-    directory = run_dir(state["run_id"])
-    source_dir = directory / "03-generated"
+    directory = run_dir(state["project"], state["run_id"])
+    source_dir = directory / PATHS["generated_dir"]
     if not source_dir.exists():
-        raise TestgenError("03-generated 不存在，请先运行 render")
+        raise TestgenError(
+            f"{PATHS['generated_dir'].as_posix()} 不存在，请先运行 render"
+        )
     files = sorted(source_dir.glob("*.py")) + [
         path for path in [source_dir / "traceability.md"] if path.exists()
     ]
     if not any(path.suffix == ".py" for path in files):
-        raise TestgenError("03-generated 中没有可发布的 .py 文件")
+        raise TestgenError(f"{PATHS['generated_dir'].as_posix()} 中没有可发布的 .py 文件")
 
-    GENERATED_PUBLISH_DIR.mkdir(parents=True, exist_ok=True)
-    init_file = GENERATED_PUBLISH_DIR / "__init__.py"
+    target_dir = PUBLISHED_ROOT / state["project"]
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for old in list(target_dir.glob("test_*.py")) + [target_dir / "traceability.md"]:
+        if old.exists():
+            old.unlink()
+    init_file = target_dir / "__init__.py"
     if not init_file.exists():
         init_file.write_text("", encoding="utf-8")
 
     published: list[str] = []
     for path in files:
-        target = GENERATED_PUBLISH_DIR / path.name
+        target = target_dir / path.name
         shutil.copy2(path, target)
         published.append(str(target))
 
     state["current_stage"] = "published"
     state["status"] = "published"
-    append_history(state, "publish", f"files={len(published)}")
+    append_history(state, "publish", f"files={len(published)}; target={target_dir}")
     save_state(state)
 
-    print(f"[OK] 已发布 {len(published)} 个文件到 {GENERATED_PUBLISH_DIR}:")
+    print(f"[OK] 已发布 {len(published)} 个文件到 {target_dir}:")
     for item in published:
         print(f"  - {item}")
     print("[INFO] 生成用例默认跳过；评审后设置 RUN_GENERATED_TESTS=true 运行。")
@@ -323,49 +344,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    init_parser = sub.add_parser("init", help="创建 run 并导入需求文档")
+    init_parser = sub.add_parser("init", help="创建项目 run 并导入需求文档")
+    init_parser.add_argument("--project", required=True, help="项目名，例如 order-api")
     init_parser.add_argument("--swagger", required=True, help="Swagger/OpenAPI URL 或文件路径")
     init_parser.add_argument("--prd", required=True, help="需求文档路径（md/txt/docx/pdf）")
     init_parser.add_argument("--title", default="", help="run 标题")
-    _add_run_id(init_parser)
+    init_parser.add_argument("--run-id", default=None, help="run 编号；默认时间戳")
     init_parser.set_defaults(func=cmd_init)
 
     spec_parser = sub.add_parser("spec", help="解析 OpenAPI，生成接口 catalog")
-    _add_run_id(spec_parser)
+    _add_run_args(spec_parser)
     spec_parser.set_defaults(func=cmd_spec)
 
     status_parser = sub.add_parser("status", help="查看当前阶段与下一步")
     status_parser.add_argument("--json", action="store_true", help="输出 JSON")
-    _add_run_id(status_parser)
+    _add_run_args(status_parser)
     status_parser.set_defaults(func=cmd_status)
 
     approve_parser = sub.add_parser("approve", help="人工审批通过当前阶段")
     approve_parser.add_argument("--stage", required=True, choices=["spec", "points", "cases"])
     approve_parser.add_argument("--note", default="", help="审批备注")
-    _add_run_id(approve_parser)
+    _add_run_args(approve_parser)
     approve_parser.set_defaults(func=cmd_approve)
 
     reject_parser = sub.add_parser("reject", help="退回当前阶段并清除后续审批")
     reject_parser.add_argument("--stage", required=True, choices=["spec", "points", "cases"])
     reject_parser.add_argument("--note", default="", help="退回原因")
-    _add_run_id(reject_parser)
+    _add_run_args(reject_parser)
     reject_parser.set_defaults(func=cmd_reject)
 
     points_parser = sub.add_parser("points", help="校验测试点文件（由 agent 生成）")
-    points_parser.add_argument("--file", default="", help="测试点文件路径，默认 run 目录下的 02-test-points.yaml")
-    _add_run_id(points_parser)
+    points_parser.add_argument(
+        "--file",
+        default="",
+        help=f"测试点文件路径，默认 run 目录下的 {PATHS['points'].as_posix()}",
+    )
+    _add_run_args(points_parser)
     points_parser.set_defaults(func=cmd_points)
 
     render_parser = sub.add_parser("render", help="把测试点渲染为 pytest 草稿")
-    _add_run_id(render_parser)
+    _add_run_args(render_parser)
     render_parser.set_defaults(func=cmd_render)
 
     validate_parser = sub.add_parser("validate", help="校验生成代码与测试点安全规则")
-    _add_run_id(validate_parser)
+    _add_run_args(validate_parser)
     validate_parser.set_defaults(func=cmd_validate)
 
-    publish_parser = sub.add_parser("publish", help="把审核通过的用例发布到 test_cases/api/generated")
-    _add_run_id(publish_parser)
+    publish_parser = sub.add_parser(
+        "publish", help="把审核通过的用例发布到 test_cases/api/generated/<project>"
+    )
+    _add_run_args(publish_parser)
     publish_parser.set_defaults(func=cmd_publish)
 
     return parser

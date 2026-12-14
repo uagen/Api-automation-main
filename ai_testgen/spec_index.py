@@ -10,7 +10,7 @@ import yaml
 from openapi_spec_validator import validate
 
 from ai_testgen.prd_loader import resolve_input_path
-from ai_testgen.state import TestgenError
+from ai_testgen.state import PATHS, TestgenError
 
 HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options", "trace"]
 SAFE_METHODS = {"get", "head", "options"}
@@ -301,11 +301,13 @@ def write_summary(catalog: dict, output: Path, swagger_source: str) -> None:
 
 
 def write_catalog_files(catalog: dict, run_dir: Path, swagger_source: str) -> tuple[Path, Path]:
-    catalog_path = run_dir / "01-operations.json"
+    catalog_path = run_dir / PATHS["catalog"]
+    summary_path = run_dir / PATHS["summary"]
+    catalog_path.parent.mkdir(parents=True, exist_ok=True)
     catalog_path.write_text(
         json.dumps(catalog, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    summary_path = run_dir / "01-operations-summary.md"
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
     write_summary(catalog, summary_path, swagger_source)
     return catalog_path, summary_path
